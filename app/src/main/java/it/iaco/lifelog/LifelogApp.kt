@@ -13,6 +13,7 @@ class LifelogApp : Application() {
         // Modello delle voci: si scarica da solo una volta (senza, nessuna voce viene riconosciuta).
         runCatching { it.iaco.lifelog.people.Speakers.autoDownload(this) }
         runCatching { Sfondo.autoDownload(this) }
+        runCatching { it.iaco.lifelog.people.Turns.autoDownload(this) }
         // La copia su Google Drive è stata tolta: si cancellano i lavori rimasti dalle versioni vecchie.
         runCatching {
             val wm = androidx.work.WorkManager.getInstance(this)

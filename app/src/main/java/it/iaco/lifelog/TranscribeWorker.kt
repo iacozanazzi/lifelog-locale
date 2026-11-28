@@ -14,6 +14,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import it.iaco.lifelog.people.Speakers
+import it.iaco.lifelog.people.Turns
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -134,9 +136,11 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         val threads = if (engine != Engine.PARAKEET && Throttle.battery(ctx).plugged) 4 else 2
         val asr = AsrFactory.create(ctx, engine, threads)
         // Persone: chi parla. Nessun effetto se il modello delle voci non è scaricato; ogni errore → voce sconosciuta.
-        val speakers = try { it.iaco.lifelog.people.Speakers.Labeler.createOrNull(ctx) } catch (_: Throwable) { null }
+        val speakers = try { Speakers.Labeler.createOrNull(ctx) } catch (_: Throwable) { null }
         // Sfondo: TV, radio e musica. Nessun effetto se il modello non è scaricato.
         val tagger = try { Sfondo.Tagger.createOrNull(ctx) } catch (_: Throwable) { null }
+        // Botta e risposta: divide i pezzi dove cambia chi parla. Serve anche il modello delle voci.
+        val splitter = if (speakers == null) null else try { Turns.Splitter.createOrNull(ctx) } catch (_: Throwable) { null }
         var done = 0
         try {
             while (true) {
@@ -156,6 +160,12 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                     continue
                 }
                 val batch = all
+                // Prima di tutto si dividono i pezzi con più persone; poi si rilegge la coda con gli interventi nuovi.
+                if (splitter != null && speakers != null) {
+                    val split = try { splitTurns(db, splitter, speakers, batch.filter { tags[it.id] != Sfondo.TV }, tags, deadline) }
+                    catch (e: Throwable) { Log.w("TranscribeWorker", "turni", e); false }
+                    if (split) continue
+                }
                 // Le voci della TV non devono insegnare niente al riconoscimento delle persone.
                 try { speakers?.labelAll(batch.filter { tags[it.id] != Sfondo.TV }) } catch (_: Throwable) {}
                 // "tv" come voce finta: un blocco non mescola TV e persone vere.
@@ -168,7 +178,8 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                 val raw = if (audio.isEmpty()) "" else asr.transcribe(audio)
                 val whisperNow = engine == Engine.WHISPER || (asr as? AutoAsr)?.lastWasWhisper == true
                 // Whisper sul silenzio o sul rumore inventa frasi come "Grazie a tutti.": si buttano.
-                val text = if (whisperNow && Hallucination.isFake(raw)) "" else raw
+                // Solo punteggiatura ("...") non è una frase.
+                val text = if ((whisperNow && Hallucination.isFake(raw)) || raw.none { it.isLetterOrDigit() }) "" else raw
                 db.markGroup(group, text)
                 if (!isTv) try { speakers?.finishGroup(group) } catch (_: Throwable) {}
                 if (audio.isNotEmpty()) Recent.save(ctx, group.first().startMs, audio)
@@ -192,7 +203,53 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             asr.release()
             try { speakers?.release() } catch (_: Throwable) {}
             tagger?.release()
+            splitter?.release()
         }
+    }
+
+    /**
+     * Divide i pezzi in attesa in cui parlano più persone. Ogni gruppo di interventi prende la voce dall'audio
+     * di tutti i suoi interventi insieme. true se almeno un pezzo è stato diviso (la coda è cambiata).
+     */
+    private fun splitTurns(
+        db: Db, splitter: Turns.Splitter, speakers: Speakers.Labeler,
+        segs: List<Segment>, tags: Map<Long, String>, deadline: Long,
+    ): Boolean {
+        val checked = db.turniOf(segs.map { it.id })
+        var any = false
+        for (s in segs) {
+            if (s.id in checked || isStopped) continue
+            val f = s.audioPath?.let { File(it) }?.takeIf { it.exists() }
+            if (f == null || s.endMs - s.startMs < Turns.MIN_SPLIT_MS) { db.setTurniChecked(s.id); continue }
+            val audio = Pcm.read(f)
+            val turns = splitter.split(audio)
+            if (turns.size <= 1 || audio.isEmpty()) { db.setTurniChecked(s.id); continue }
+            val sr = Models.SAMPLE_RATE
+            fun idx(t: Float) = (t * sr).toInt().coerceIn(0, audio.size)
+            fun cut(t: Turns.Turn) = audio.copyOfRange(idx(t.start), idx(t.end))
+            val voiceOf = turns.groupBy { it.spk }.mapValues { (_, ts) ->
+                val pieces = ts.map { cut(it) }
+                val joined = FloatArray(pieces.sumOf { it.size })
+                var o = 0
+                for (p in pieces) { p.copyInto(joined, o); o += p.size }
+                runCatching { speakers.assignAudio(joined, s.startMs) }.getOrNull()
+            }
+            val dur = s.endMs - s.startMs
+            val parts = turns.mapIndexed { i, t ->
+                val out = File(f.parentFile, "${f.nameWithoutExtension}_t$i.${f.extension}")
+                out.writeBytes(Pcm.toBytes(cut(t)))
+                val m = voiceOf[t.spk]
+                Db.Part(
+                    s.startMs + dur * idx(t.start) / audio.size, s.startMs + dur * idx(t.end) / audio.size,
+                    out.absolutePath, m?.voice, m?.score,
+                )
+            }
+            db.splitSegment(s, parts, tags[s.id])
+            f.delete()
+            any = true
+            if (System.currentTimeMillis() > deadline) break
+        }
+        return any
     }
 
     companion object {

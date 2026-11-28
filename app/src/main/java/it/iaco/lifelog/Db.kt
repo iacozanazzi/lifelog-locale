@@ -32,7 +32,7 @@ data class DaySummary(val day: String, val segments: Int, val pending: Int, val 
  * L'audio viene cancellato appena trascritto: si tiene solo il testo.
  */
 class Db private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "lifelog.db", null, 5) {
+    SQLiteOpenHelper(context.applicationContext, "lifelog.db", null, 6) {
 
     /** Cresce a ogni scrittura: l'interfaccia ricalcola solo quando cambia qualcosa. */
     @Volatile var version = 0L
@@ -64,6 +64,7 @@ class Db private constructor(context: Context) :
         addVoices(db)
         addMarks(db)
         addSfondo(db)
+        addTurni(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -74,7 +75,57 @@ class Db private constructor(context: Context) :
         if (oldVersion < 3) addVoices(db)
         if (oldVersion < 4) addMarks(db)
         if (oldVersion < 5) addSfondo(db)
+        if (oldVersion < 6) addTurni(db)
     }
+
+    /** Versione 6: botta e risposta. turni = 1 pezzo controllato (una persona sola), 2 intervento nato da una divisione. */
+    private fun addTurni(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE segments ADD COLUMN turni INTEGER")
+    }
+
+    // ------------------------------------------------------------- botta e risposta
+
+    /** Pezzi già controllati o già nati da una divisione: non si dividono di nuovo. */
+    fun turniOf(ids: List<Long>): Set<Long> {
+        if (ids.isEmpty()) return emptySet()
+        return readableDatabase.rawQuery(
+            "SELECT id FROM segments WHERE turni IS NOT NULL AND id IN (${ids.joinToString(",")})", null
+        ).use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
+    }
+
+    fun setTurniChecked(id: Long) {
+        writableDatabase.update("segments", ContentValues().apply { put("turni", 1) }, "id=?", arrayOf(id.toString()))
+    }
+
+    data class Part(val startMs: Long, val endMs: Long, val audioPath: String, val voice: String?, val score: Float?)
+
+    /** Sostituisce un pezzo in attesa con i suoi interventi, in una transazione. */
+    fun splitSegment(original: Segment, parts: List<Part>, sfondo: String?) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (p in parts) db.insert("segments", null, ContentValues().apply {
+                put("start_ms", p.startMs)
+                put("end_ms", p.endMs)
+                put("day", dayOf(original.startMs))
+                put("audio_path", p.audioPath)
+                put("turni", 2)
+                if (p.voice != null) put("voice", p.voice)
+                if (p.score != null) put("voice_score", p.score)
+                if (sfondo != null) put("sfondo", sfondo)
+            })
+            db.delete("segments", "id=? AND text IS NULL", arrayOf(original.id.toString()))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        bump()
+    }
+
+    /** Per la diagnosi: (pezzi divisi, interventi nati) nel giorno. I pezzi divisi non esistono più: si contano gli interventi. */
+    fun turniStatsOfDay(day: String): Pair<Int, Int> = readableDatabase.rawQuery(
+        "SELECT COALESCE(SUM(turni=1),0), COALESCE(SUM(turni=2),0) FROM segments WHERE day=?", arrayOf(day)
+    ).use { c -> if (c.moveToFirst()) c.getInt(0) to c.getInt(1) else 0 to 0 }
 
     /** Versione 5: audio di sfondo (TV, radio, musica) riconosciuto prima della trascrizione. Solo colonne nuove. */
     private fun addSfondo(db: SQLiteDatabase) {
