@@ -49,7 +49,6 @@ import it.iaco.lifelog.Recent
 import it.iaco.lifelog.Db
 import it.iaco.lifelog.Marks
 import it.iaco.lifelog.Pause
-import it.iaco.lifelog.DriveSync
 import it.iaco.lifelog.Exporter
 import it.iaco.lifelog.Gap
 import it.iaco.lifelog.Live
@@ -644,8 +643,6 @@ private fun SettingsRoute(tick: Int, onSetup: () -> Unit, onCompare: () -> Unit,
             battery = Throttle.battery(ctx).let { b ->
                 "Ora: batteria al %d%%, %.1f °C, %s.".format(b.percent, b.tempC, if (b.plugged) "in carica" else "non in carica")
             },
-            driveConfigured = DriveSync.isConfigured(ctx),
-            driveStatus = prefs.driveStatus,
             version = try {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
             } catch (_: Exception) { "" },
@@ -672,13 +669,6 @@ private fun SettingsRoute(tick: Int, onSetup: () -> Unit, onCompare: () -> Unit,
             },
         )
     }
-    val pickDrive = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
-        if (uri != null) {
-            DriveSync.setTarget(ctx, uri)
-            version++
-            Toast.makeText(ctx, "Collegato. Primo salvataggio in corso…", Toast.LENGTH_SHORT).show()
-        }
-    }
     val exportMd = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
         if (uri != null) scope.launch(Dispatchers.IO) { export(ctx, uri, md = true) }
     }
@@ -689,17 +679,6 @@ private fun SettingsRoute(tick: Int, onSetup: () -> Unit, onCompare: () -> Unit,
         ui,
         onOnlyCharging = { prefs.onlyWhileCharging = it; version++ },
         onWaitCharge = { prefs.minChargePercent = if (it) 80 else 0; version++ },
-        onConnectDrive = { pickDrive.launch("Lifelog.md") },
-        onSyncDrive = {
-            scope.launch(Dispatchers.IO) {
-                val msg = DriveSync.syncBlocking(ctx)
-                withContext(Dispatchers.Main) {
-                    version++
-                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                }
-            }
-        },
-        onDisconnectDrive = { DriveSync.disconnect(ctx); version++ },
         onExportMd = { exportMd.launch("lifelog-${LocalDate.now()}.md") },
         onExportJson = { exportJson.launch("lifelog-${LocalDate.now()}.json") },
         onSetup = onSetup,

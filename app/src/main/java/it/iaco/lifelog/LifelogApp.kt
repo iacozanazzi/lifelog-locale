@@ -12,6 +12,12 @@ class LifelogApp : Application() {
         runCatching { Places.schedule(this) }
         // Modello delle voci: si scarica da solo una volta (senza, nessuna voce viene riconosciuta).
         runCatching { it.iaco.lifelog.people.Speakers.autoDownload(this) }
+        runCatching { Sfondo.autoDownload(this) }
+        // La copia su Google Drive è stata tolta: si cancellano i lavori rimasti dalle versioni vecchie.
+        runCatching {
+            val wm = androidx.work.WorkManager.getInstance(this)
+            wm.cancelUniqueWork("drive_sync_periodic"); wm.cancelUniqueWork("drive_sync_now")
+        }
         // Seconda passata con Whisper: modello scaricato da solo, lavoro in coda per la prossima carica.
         runCatching { Refine.ensureWhisper(this); Refine.schedule(this) }
         // Invii notturni a Claude: sveglie da riarmare a ogni avvio (riavvio e aggiornamento le cancellano).
