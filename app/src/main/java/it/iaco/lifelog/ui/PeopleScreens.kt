@@ -121,7 +121,7 @@ fun PeopleScreen(
         if (showSetup) item { VoiceSetup(s, enroll, onDownload, onEnroll) }
 
         if (s.unknown.isNotEmpty()) {
-            item { SectionTitle("Voci senza nome", "Leggi cosa hanno detto e dai un nome una volta sola.") }
+            item { PeopleSection("Voci senza nome", "Leggi cosa hanno detto e dai un nome una volta sola.") }
             val shown = if (allVoices) s.unknown else s.unknown.take(UNKNOWN_SHOWN)
             items(shown, key = { "u" + it.id }) { u ->
                 Column(Modifier.fillMaxWidth().clickable { onVoice(u.id) }.padding(vertical = 12.dp)) {
@@ -140,7 +140,7 @@ fun PeopleScreen(
 
         val none = s.followed.isEmpty() && s.others.isEmpty()
         if (none) item {
-            SectionTitle("Le tue persone")
+            PeopleSection("Le tue persone")
             Text(
                 if (s.dataConfigured) "Ancora nessuna. Una persona compare qui quando Claude sente il suo nome in due giorni diversi, oppure quando dai un nome a una voce."
                 else "Collega i dati per Claude nelle Opzioni: le schede delle persone le scrive Claude di notte.",
@@ -148,11 +148,11 @@ fun PeopleScreen(
             )
         }
         if (s.followed.isNotEmpty()) {
-            item { SectionTitle("Seguite", "Ti avviso se non le senti da tre settimane.") }
+            item { PeopleSection("Seguite", "Ti avviso se non le senti da tre settimane.") }
             items(s.followed, key = { "f" + it.slug }) { p -> PersonRowView(p) { onPerson(p.slug) } }
         }
         if (s.others.isNotEmpty()) {
-            item { SectionTitle(if (s.followed.isEmpty()) "Le tue persone" else "Tutte le altre") }
+            item { PeopleSection(if (s.followed.isEmpty()) "Le tue persone" else "Tutte le altre") }
             items(s.others, key = { "o" + it.slug }) { p -> PersonRowView(p) { onPerson(p.slug) } }
         }
 
@@ -240,7 +240,7 @@ private fun PersonRowView(p: PersonRow, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SectionTitle(title: String, note: String? = null) {
+private fun PeopleSection(title: String, note: String? = null) {
     val c = Life.c
     Column(Modifier.padding(top = 30.dp, bottom = 4.dp)) {
         Text(title, style = Type.section, color = c.text)
@@ -278,15 +278,15 @@ fun PersonScreen(
         list("Date", s.dates)
 
         item {
-            SectionTitle("Come vi siete conosciuti")
+            PeopleSection("Come vi siete conosciuti")
             Text(s.met.ifBlank { "Non ancora scritto. Claude lo aggiunge quando lo sente in una conversazione." }, style = Type.text, color = if (s.met.isBlank()) c.second else c.text, modifier = Modifier.padding(top = 4.dp))
         }
         if (s.timeline.isNotEmpty()) {
-            item { SectionTitle("Cronologia") }
+            item { PeopleSection("Cronologia") }
             items(s.timeline) { t -> Text(t, style = Type.text, color = c.text, modifier = Modifier.padding(vertical = 7.dp)) }
         }
         item {
-            SectionTitle("Voce")
+            PeopleSection("Voce")
             Text(s.voice, style = Type.text, color = c.text, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(18.dp))
             Hairline()
@@ -299,7 +299,7 @@ fun PersonScreen(
 
 private fun androidx.compose.foundation.lazy.LazyListScope.list(title: String, xs: List<String>) {
     if (xs.isEmpty()) return
-    item { SectionTitle(title) }
+    item { PeopleSection(title) }
     items(xs) { t -> Text(t, style = Type.text, color = Life.c.text, modifier = Modifier.padding(vertical = 7.dp)) }
 }
 
@@ -335,11 +335,11 @@ fun VoiceScreen(
             TextAction("‹ Persone", onBack)
             ScreenHeader(null, s.title)
             Text(s.meta, style = Type.meta, color = c.second, modifier = Modifier.padding(top = 6.dp))
-            SectionTitle("Cosa ha detto", "L'audio non si tiene: riconoscila dalle sue parole.")
+            PeopleSection("Cosa ha detto", "L'audio non si tiene: riconoscila dalle sue parole.")
         }
         items(s.samples) { e -> EntryRow(e, c.text) }
         item {
-            SectionTitle("Chi è?")
+            PeopleSection("Chi è?")
             Box(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.fill).padding(horizontal = 14.dp, vertical = 13.dp)) {
                 if (name.isEmpty()) Text("Nome", style = Type.text.copy(fontWeight = FontWeight.Medium), color = c.second)
                 BasicTextField(
