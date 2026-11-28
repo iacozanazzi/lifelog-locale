@@ -121,7 +121,7 @@ fun PeopleScreen(
         if (showSetup) item { VoiceSetup(s, enroll, onDownload, onEnroll) }
 
         if (s.unknown.isNotEmpty()) {
-            item { SectionTitle("Chi sono queste voci?", "Leggi cosa hanno detto e dai un nome una volta sola.") }
+            item { SectionTitle("Voci senza nome", "Leggi cosa hanno detto e dai un nome una volta sola.") }
             val shown = if (allVoices) s.unknown else s.unknown.take(UNKNOWN_SHOWN)
             items(shown, key = { "u" + it.id }) { u ->
                 Column(Modifier.fillMaxWidth().clickable { onVoice(u.id) }.padding(vertical = 12.dp)) {
