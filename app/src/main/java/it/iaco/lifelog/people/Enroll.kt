@@ -28,7 +28,8 @@ object Enroll {
     const val MIN_CONSISTENCY = 0.6f
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences("lifelog", Context.MODE_PRIVATE)
-    fun done(ctx: Context) = sp(ctx).getBoolean("me_enrolled", false)
+    /** "me_enrolled_2": le impronte insegnate prima del 28/11 sera si erano mescolate con altre voci, vanno rifatte. */
+    fun done(ctx: Context) = sp(ctx).getBoolean("me_enrolled_2", false)
 
     /** Registra [SECONDS] secondi (la registrazione di sottofondo va in pausa intanto) e crea l'impronta. */
     @SuppressLint("MissingPermission")
@@ -96,7 +97,7 @@ object Enroll {
             bank.put(Voice(Voice.ME, 0, null, null, c, samples, (old?.seconds ?: 0.0) + audio.size.toDouble() / sr,
                 old?.firstMs ?: now, now, now))
             bank.drainChanged().forEach { db.saveVoice(it) }
-            sp(ctx).edit().putBoolean("me_enrolled", true).putFloat("me_consistency", consistency).apply()
+            sp(ctx).edit().putBoolean("me_enrolled", true).putBoolean("me_enrolled_2", true).putFloat("me_consistency", consistency).apply()
             Assistant.uploadSoon(ctx)
             return "Fatto: da ora le frasi con la tua voce avranno il tuo nome."
         } finally {

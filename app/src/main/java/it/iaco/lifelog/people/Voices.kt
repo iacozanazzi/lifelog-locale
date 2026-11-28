@@ -127,9 +127,11 @@ class VoiceBank(initial: List<Voice>) {
     }
 
     private fun learn(v: Voice, e: FloatArray, seconds: Double, atMs: Long) {
+        // La voce di Iaco è quella insegnata e non si sposta mai. 28/11: con un piccolo peso per pezzo, centinaia di
+        // pezzi con Iaco e un amico insieme l'avevano trasformata in "Iaco + amico", e tutti finivano a Iaco.
+        if (v.isMe) { touch(v, seconds, atMs); return }
         // Media mobile pesata sulla durata, con un tetto: la voce può cambiare un po' nel tempo (raffreddore, posto).
-        // La voce di Iaco (insegnata a parte) si sposta pochissimo: non deve assorbire chi gli sta vicino.
-        val w = (seconds / (v.seconds + seconds)).coerceIn(0.01, if (v.isMe) 0.03 else 0.1).toFloat()
+        val w = (seconds / (v.seconds + seconds)).coerceIn(0.01, 0.1).toFloat()
         val c = Vec.norm(FloatArray(e.size) { v.centroid[it] * (1 - w) + e[it] * w })
         val samples = if (v.samples.size < MAX_SAMPLES && v.samples.none { Vec.cos(it, e) > 0.9f }) v.samples + listOf(e)
         else if (v.samples.size >= MAX_SAMPLES && seconds >= 4) v.samples.drop(1) + listOf(e) else v.samples
@@ -156,10 +158,11 @@ class VoiceBank(initial: List<Voice>) {
         val b = voices.remove(from) ?: return a
         val tot = a.seconds + b.seconds
         val wa = if (tot > 0) (a.seconds / tot).toFloat() else 0.5f
-        val c = Vec.norm(FloatArray(a.centroid.size) { a.centroid[it] * wa + b.centroid[it] * (1 - wa) })
+        // Unire una voce dentro quella di Iaco non cambia la sua impronta insegnata.
+        val c = if (a.isMe) a.centroid else Vec.norm(FloatArray(a.centroid.size) { a.centroid[it] * wa + b.centroid[it] * (1 - wa) })
         val m = a.copy(
             name = a.name ?: b.name, persona = a.persona ?: b.persona, centroid = c,
-            samples = (a.samples + b.samples).take(MAX_SAMPLES), seconds = tot,
+            samples = if (a.isMe) a.samples else (a.samples + b.samples).take(MAX_SAMPLES), seconds = tot,
             firstMs = minOf(a.firstMs, b.firstMs), lastMs = maxOf(a.lastMs, b.lastMs),
             namedMs = a.namedMs ?: b.namedMs,
         )
