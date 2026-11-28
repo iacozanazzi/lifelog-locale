@@ -166,6 +166,9 @@ object Speakers {
             scores.forEach { x -> b[when { x < 0.5f -> 0; x < 0.6f -> 1; x < 0.7f -> 2; x < 0.8f -> 3; else -> 4 }]++ }
             sb.append(" · punteggi: <0,5: ${b[0]}, 0,5-0,6: ${b[1]}, 0,6-0,7: ${b[2]}, 0,7-0,8: ${b[3]}, ≥0,8: ${b[4]}")
         }
+        val (soli, interventi) = runCatching { db.turniStatsOfDay(day) }.getOrDefault(0 to 0)
+        if (soli + interventi > 0) sb.append(" · botta e risposta: $interventi interventi da pezzi divisi, $soli pezzi di una persona sola")
+        else if (!Turns.ready(ctx)) sb.append(" · botta e risposta: modello non ancora scaricato")
         sb.append(" · voci in memoria: ${voices.size}")
         sb.append(" · voce di Iaco: ").append(if (Enroll.done(ctx)) "insegnata" else if (voices.containsKey(Voice.ME)) "scelta a mano" else "non ancora insegnata")
         return sb.toString()
@@ -222,6 +225,17 @@ object Speakers {
             val m = bank.assign(e, seconds, s.startMs)
             db.setVoice(s.id, m.voice, m.score)
             return m.voice
+        }
+
+        /**
+         * Botta e risposta: la voce di un gruppo di interventi dello stesso pezzo, dall'audio di tutti insieme
+         * (così anche un "sì" di mezzo secondo prende la voce giusta). null se troppo corto o incerto.
+         */
+        fun assignAudio(audio: FloatArray, atMs: Long): VoiceBank.Match? {
+            val seconds = audio.size.toDouble() / Models.SAMPLE_RATE
+            if (seconds < MIN_SECONDS) return null
+            val e = embed(audio) ?: return null
+            return bank.assign(e, seconds, atMs).also { bank.drainChanged().forEach { v -> db.saveVoice(v) } }
         }
 
         private fun embed(audio: FloatArray): FloatArray? {
