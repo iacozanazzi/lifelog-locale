@@ -136,7 +136,8 @@ fun PeopleRoute(tick: Int, onBack: () -> Unit, onPerson: (String) -> Unit, onVoi
                 enroll = EnrollUi(secondsLeft = Enroll.SECONDS)
                 val msg = runCatching { Enroll.recordAndEnroll(ctx) { left -> enroll = EnrollUi(secondsLeft = left) } }
                     .getOrElse { "Non è andata: ${it.message}" }
-                enroll = EnrollUi(message = msg)
+                // Enroll risponde con una frase: quella riuscita comincia con "Fatto".
+                enroll = EnrollUi(message = msg, ok = msg.startsWith("Fatto"))
                 refresh++
             }
         },
@@ -244,8 +245,11 @@ fun VoiceRoute(voiceId: String, onBack: () -> Unit) {
 
 // =============================================================== Oggi
 
+/** Riga finta di Oggi che apre Persone invece di una scheda: la voce di Iaco non è ancora insegnata. */
+const val VOICE_SETUP_SLUG = "_la-tua-voce"
+
 /** Righe per la scheda Persone in Oggi (vuota se non c'è niente da dire). */
-fun peopleToday(ctx: Context): List<PeopleTodayRow> = runCatching {
+fun peopleToday(ctx: Context): List<PeopleTodayRow> = voiceSetupRow(ctx) + runCatching {
     // Chi vedi oggi lo mostra già il briefing (con la preparazione): qui non lo ripeto.
     val inBriefing = runCatching {
         Briefing.load(ctx)?.today.orEmpty().flatMap { m -> m.people.map { p -> p.slug } }.toSet()
@@ -254,3 +258,9 @@ fun peopleToday(ctx: Context): List<PeopleTodayRow> = runCatching {
         .filterNot { r -> r.slug in inBriefing && r.text.contains(" vedi ") }
         .take(4).map { PeopleTodayRow(it.slug, it.name, it.text, it.detail) }
 }.getOrDefault(emptyList())
+
+/** Finché la voce di Iaco non è insegnata, Oggi lo ricorda (prima riga Persone): senza, tutte le frasi restano "?". */
+private fun voiceSetupRow(ctx: Context): List<PeopleTodayRow> =
+    if (Speakers.ready(ctx) && !Enroll.done(ctx))
+        listOf(PeopleTodayRow(VOICE_SETUP_SLUG, "", "Insegna all'app la tua voce", listOf("40 secondi, poi le tue frasi avranno il tuo nome")))
+    else emptyList()
