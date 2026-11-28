@@ -36,6 +36,9 @@ jobs:
           # La chiave vecchia (app/lifelog.keystore) è pubblica. Se c'è la chiave nuova nei segreti del repo,
           # l'APK si firma con la "discendenza" vecchia → nuova: il telefono accetta l'aggiornamento senza perdere
           # dati, e da lì in poi rifiuta qualsiasi APK firmato solo con la chiave vecchia (rollback disattivato).
+          # 28/11: sul telefono di Iaco (Samsung) l'APK ruotato dà "App non installata" sopra la versione con la
+          # chiave vecchia. Spenta finché la rotazione non è provata su un emulatore (installa vecchia, poi nuova).
+          echo "Rotazione spenta: resta la firma vecchia."; exit 0
           if [ -z "$NEW_KS_B64" ] || [ -z "$NEW_KS_PASS" ]; then
             echo "Chiave nuova non impostata: resta la firma vecchia."; exit 0
           fi
