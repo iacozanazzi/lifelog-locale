@@ -48,15 +48,6 @@ class Prefs(context: Context) {
         get() = sp.getString("transcribe_status", "") ?: ""
         set(v) = sp.edit().putString("transcribe_status", v).apply()
 
-    /** File su Google Drive (scelto dall'utente) dove salvare le trascrizioni. */
-    var driveUri: String
-        get() = sp.getString("drive_uri", "") ?: ""
-        set(v) = sp.edit().putString("drive_uri", v).apply()
-
-    var driveStatus: String
-        get() = sp.getString("drive_status", "") ?: ""
-        set(v) = sp.edit().putString("drive_status", v).apply()
-
     var engine: Engine
         get() = runCatching { Engine.valueOf(sp.getString("engine", Engine.AUTO.name)!!) }.getOrDefault(Engine.AUTO)
         set(v) = sp.edit().putString("engine", v.name).apply()

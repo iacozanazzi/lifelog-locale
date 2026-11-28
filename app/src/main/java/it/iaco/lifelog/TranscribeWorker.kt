@@ -112,14 +112,12 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         when (outcome) {
             Outcome.DONE -> {
                 prefs.transcribeStatus = "Tutto trascritto"
-                DriveSync.syncSoon(ctx)
                 runCatching {
                     if (prefs.forceTranscribe) Refine.schedule(ctx, 0, ExistingWorkPolicy.REPLACE) else Refine.schedule(ctx)
                 }
                 runCatching { it.iaco.lifelog.data.Assistant.uploadSoon(ctx) } // testo nuovo: subito a Claude
             }
             Outcome.MORE -> {
-                DriveSync.syncSoon(ctx)
                 schedule(ctx, 0, ExistingWorkPolicy.APPEND_OR_REPLACE, manual)
             }
             Outcome.PAUSED -> schedule(ctx, if (manual) 5 else 15, ExistingWorkPolicy.APPEND_OR_REPLACE, manual)

@@ -112,8 +112,6 @@ data class SettingsUi(
     val waitCharge: Boolean,
     val maxTemp: Float,
     val battery: String,
-    val driveConfigured: Boolean,
-    val driveStatus: String,
     val version: String,
     val engines: List<EngineRow> = emptyList(),
     val dataConfigured: Boolean = false,
@@ -152,9 +150,9 @@ fun TodayScreen(
     onSetup: () -> Unit,
     onOpenToday: () -> Unit,
     onTranscribeNow: () -> Unit,
-    onStopTranscribe: () -> Unit = {},
     onShareCrash: () -> Unit,
     onDismissCrash: () -> Unit,
+    onStopTranscribe: () -> Unit = {},
     onSettings: () -> Unit = {},
     onToggleTodo: (String, Boolean) -> Unit = { _, _ -> },
     onOpenYesterday: () -> Unit = {},
@@ -900,9 +898,6 @@ fun SettingsScreen(
     s: SettingsUi,
     onOnlyCharging: (Boolean) -> Unit,
     onWaitCharge: (Boolean) -> Unit,
-    onConnectDrive: () -> Unit,
-    onSyncDrive: () -> Unit,
-    onDisconnectDrive: () -> Unit,
     onExportMd: () -> Unit,
     onExportJson: () -> Unit,
     onSetup: () -> Unit,
@@ -933,28 +928,6 @@ fun SettingsScreen(
             item {
                 NavRow("Confronta i motori sulle ultime frasi", onClick = onCompare)
                 Hairline()
-            }
-        }
-
-        item { Group("Google Drive") }
-        item {
-            if (!s.driveConfigured) {
-                Text(
-                    "Copia le trascrizioni in un file Lifelog.md sul tuo Drive e lo tiene aggiornato. Claude lo legge con il connettore Google Drive.",
-                    style = Type.text, color = c.second
-                )
-                Text("Nella finestra che si apre: menu in alto a sinistra, poi Drive, poi Salva.", style = Type.meta, color = c.second, modifier = Modifier.padding(top = 8.dp))
-                TextAction("Collega Google Drive", onConnectDrive, modifier = Modifier.padding(top = 6.dp))
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusDot(c.accent); Spacer(Modifier.width(9.dp))
-                    Text("Collegato a Lifelog.md", style = Type.rowTitle, color = c.text)
-                }
-                if (s.driveStatus.isNotBlank()) Text(s.driveStatus, style = Type.meta, color = c.second, modifier = Modifier.padding(top = 4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(24.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    TextAction("Sincronizza ora", onSyncDrive)
-                    TextAction("Scollega", onDisconnectDrive, color = c.second)
-                }
             }
         }
 
