@@ -8,14 +8,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import it.iaco.lifelog.Db
 import it.iaco.lifelog.briefing.Briefing
 import it.iaco.lifelog.data.Assistant
+import it.iaco.lifelog.people.Enroll
 import it.iaco.lifelog.people.People
 import it.iaco.lifelog.people.Speakers
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
@@ -112,9 +115,12 @@ fun PeopleRoute(tick: Int, onBack: () -> Unit, onPerson: (String) -> Unit, onVoi
                 followed = all.filter { it.followed }.map(::row),
                 others = all.filter { !it.followed }.map(::row),
                 dataConfigured = Assistant.isConfigured(ctx),
+                meEnrolled = Enroll.done(ctx),
             )
         }
     }
+    var enroll by remember { mutableStateOf(EnrollUi()) }
+    val scope = rememberCoroutineScope()
     val s = ui ?: return
     PeopleScreen(
         s, onBack = onBack, onPerson = onPerson, onVoice = onVoice,
@@ -124,6 +130,16 @@ fun PeopleRoute(tick: Int, onBack: () -> Unit, onPerson: (String) -> Unit, onVoi
             refresh++
         },
         onForgetAll = { Speakers.forgetAll(ctx); refresh++ },
+        enroll = enroll,
+        onEnroll = {
+            if (enroll.secondsLeft == null) scope.launch(Dispatchers.IO) {
+                enroll = EnrollUi(secondsLeft = Enroll.SECONDS)
+                val msg = runCatching { Enroll.recordAndEnroll(ctx) { left -> enroll = EnrollUi(secondsLeft = left) } }
+                    .getOrElse { "Non è andata: ${it.message}" }
+                enroll = EnrollUi(message = msg)
+                refresh++
+            }
+        },
     )
 }
 

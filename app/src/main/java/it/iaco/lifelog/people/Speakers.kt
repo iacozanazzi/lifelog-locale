@@ -167,6 +167,7 @@ object Speakers {
             sb.append(" · punteggi: <0,5: ${b[0]}, 0,5-0,6: ${b[1]}, 0,6-0,7: ${b[2]}, 0,7-0,8: ${b[3]}, ≥0,8: ${b[4]}")
         }
         sb.append(" · voci in memoria: ${voices.size}")
+        sb.append(" · voce di Iaco: ").append(if (Enroll.done(ctx)) "insegnata" else if (voices.containsKey(Voice.ME)) "scelta a mano" else "non ancora insegnata")
         return sb.toString()
     }
 

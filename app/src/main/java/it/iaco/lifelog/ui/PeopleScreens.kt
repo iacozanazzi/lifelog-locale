@@ -52,7 +52,12 @@ data class PeopleUi(
     val followed: List<PersonRow>,
     val others: List<PersonRow>,
     val dataConfigured: Boolean,
+    /** Voce di Iaco insegnata con i 40 secondi guidati. */
+    val meEnrolled: Boolean = false,
 )
+
+/** Registrazione guidata della voce di Iaco: null = ferma, altrimenti secondi rimasti. */
+data class EnrollUi(val secondsLeft: Int? = null, val message: String? = null)
 
 data class PersonUi(
     val slug: String,
@@ -93,6 +98,8 @@ fun PeopleScreen(
     onVoice: (String) -> Unit,
     onDownload: () -> Unit,
     onForgetAll: () -> Unit,
+    enroll: EnrollUi = EnrollUi(),
+    onEnroll: () -> Unit = {},
 ) {
     val c = Life.c
     var confirmForget by rememberSaveable { mutableStateOf(false) }
@@ -124,12 +131,7 @@ fun PeopleScreen(
                 if (s.diag != null) item {
                     Text(s.diag, style = Type.meta, color = c.second, modifier = Modifier.padding(top = 14.dp))
                 }
-                if (!s.meKnown && s.unknown.isNotEmpty()) item {
-                Text(
-                    "Prima di tutto dimmi qual è la tua voce: di solito è quella sentita di più.",
-                    style = Type.meta, color = c.second, modifier = Modifier.padding(top = 14.dp)
-                )
-            }
+                item { EnrollBlock(s.meEnrolled, enroll, onEnroll) }
             }
         }
 
@@ -328,4 +330,29 @@ fun VoiceScreen(
 @Composable
 fun PeopleTodayCard(rows: List<PeopleTodayRow>, onPerson: (String) -> Unit) {
     rows.forEachIndexed { i, r -> WatchRow("Persone", r.text, r.detail.firstOrNull().orEmpty()) { onPerson(r.slug) } }
+}
+
+
+/** "La tua voce": 40 secondi guidati, poi le frasi di Iaco hanno il suo nome. Sezione a righe, niente schede grigie. */
+@Composable
+private fun EnrollBlock(enrolled: Boolean, e: EnrollUi, onEnroll: () -> Unit) {
+    val c = Life.c
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
+        Text("La tua voce", style = Type.meta.copy(fontWeight = FontWeight.Bold), color = c.text)
+        when {
+            e.secondsLeft != null -> {
+                Text("Ti ascolto… ${e.secondsLeft} s", style = Type.section.copy(fontSize = 21.sp, lineHeight = 26.sp), color = c.accent, modifier = Modifier.padding(top = 6.dp))
+                Text("Parla normalmente, per esempio racconta com'è andata la giornata.", style = Type.text, color = c.second, modifier = Modifier.padding(top = 6.dp))
+            }
+            else -> {
+                Text(
+                    e.message ?: if (enrolled) "Insegnata: le frasi con la tua voce hanno il tuo nome." else
+                        "Parla da solo per 40 secondi, con il telefono dove lo tieni di solito. Da quel momento le tue frasi avranno il tuo nome.",
+                    style = Type.text, color = c.second, modifier = Modifier.padding(top = 6.dp)
+                )
+                TextAction(if (enrolled) "Rifai" else "Inizia (40 secondi)", onEnroll, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+        Hairline(Modifier.padding(top = 14.dp))
+    }
 }

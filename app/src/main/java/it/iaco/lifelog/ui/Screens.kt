@@ -112,8 +112,6 @@ data class SettingsUi(
     val waitCharge: Boolean,
     val maxTemp: Float,
     val battery: String,
-    val driveConfigured: Boolean,
-    val driveStatus: String,
     val version: String,
     val engines: List<EngineRow> = emptyList(),
     val dataConfigured: Boolean = false,
@@ -140,6 +138,9 @@ data class SetupUi(
     val downloadError: String,
 )
 
+/** Righe da spuntare mostrate in Oggi; le altre stanno nella scheda Impegni. */
+const val MAX_TODO_ROWS = 3
+
 /** Margine laterale di tutte le schermate. */
 val side = 22.dp
 
@@ -152,9 +153,9 @@ fun TodayScreen(
     onSetup: () -> Unit,
     onOpenToday: () -> Unit,
     onTranscribeNow: () -> Unit,
-    onStopTranscribe: () -> Unit = {},
     onShareCrash: () -> Unit,
     onDismissCrash: () -> Unit,
+    onStopTranscribe: () -> Unit = {},
     onSettings: () -> Unit = {},
     onToggleTodo: (String, Boolean) -> Unit = { _, _ -> },
     onOpenYesterday: () -> Unit = {},
@@ -184,8 +185,12 @@ fun TodayScreen(
     val nextPrep = if (nextEvent == null) b?.tomorrow?.firstOrNull() else null
     // Da fare: scadenze, poi impegni da ieri non già in scadenza. Un'unica lista.
     val dueIds = b?.due.orEmpty().map { it.id }.toSet()
-    val fromYesterday = s.brief?.todos.orEmpty().filter { it.id !in dueIds }
-    val hasTodo = b?.due.orEmpty().isNotEmpty() || fromYesterday.isNotEmpty() || b?.drafts.orEmpty().isNotEmpty() || b?.proposals.orEmpty().isNotEmpty()
+    val allYesterday = s.brief?.todos.orEmpty().filter { it.id !in dueIds }
+    // Al massimo 3 righe da spuntare in Oggi: il resto è in "Altri N", nella scheda Impegni.
+    val dueShown = b?.due.orEmpty().take(MAX_TODO_ROWS)
+    val fromYesterday = allYesterday.take((MAX_TODO_ROWS - dueShown.size).coerceAtLeast(0))
+    val hiddenTodos = b?.due.orEmpty().size - dueShown.size + allYesterday.size - fromYesterday.size
+    val hasTodo = dueShown.isNotEmpty() || fromYesterday.isNotEmpty() || b?.drafts.orEmpty().isNotEmpty() || b?.proposals.orEmpty().isNotEmpty()
     val restAgenda = b?.agenda.orEmpty().filter { it !== nextEvent }
     val restTomorrow = b?.tomorrow.orEmpty().filter { it !== nextPrep }
     val hasAbove = nextEvent != null || nextPrep != null || hasTodo || s.brief != null || restAgenda.isNotEmpty()
@@ -229,11 +234,11 @@ fun TodayScreen(
 
             if (hasTodo) {
                 item("da-fare") {
-                    val more = s.brief?.more ?: 0
+                    val more = (s.brief?.more ?: 0) + hiddenTodos
                     TodaySection("Da fare", if (more > 0) "Altri $more ›" else "Tutti ›", onTodos)
                 }
                 var first = true
-                b?.due.orEmpty().forEach { t ->
+                dueShown.forEach { t ->
                     val f = first; first = false
                     item("due-${t.id}") { TodayCheckRow(t.text, t.meta, t.done, f) { briefingActions.onToggleDue(t.id, !t.done) } }
                 }
@@ -260,7 +265,7 @@ fun TodayScreen(
                     val f = first; first = false
                     item("prop-${p.id}") {
                         TodayActionRow(
-                            "+", "Da mettere in calendario: ${p.title}", p.whenLabel, p.source, f,
+                            "+", "Da mettere in calendario: ${p.title}", p.whenLabel, null, f,
                             listOf(
                                 Triple("Aggiungi", { briefingActions.onAddEvent(p.id) }, true),
                                 Triple("Non serve", { briefingActions.onSkipEvent(p.id) }, false),
@@ -304,7 +309,7 @@ fun TodayScreen(
             // Chi è già in "Prossimo" o in agenda non si ripete qui.
             val seen = b?.agenda.orEmpty().flatMap { e -> e.people.map { it.name.lowercase() } }.toSet() +
                 nextPrep?.people.orEmpty().map { it.name.lowercase() }
-            s.people.filter { it.name.lowercase() !in seen }.forEachIndexed { i, r ->
+            s.people.filter { it.name.lowercase() !in seen }.take(2).forEachIndexed { i, r ->
                 item("p-${r.slug}") { WatchRow("Persone", r.text, r.detail.firstOrNull().orEmpty()) { onPerson(r.slug) } }
             }
             memoryCards(memory, onMemento, onWeek)
@@ -900,9 +905,6 @@ fun SettingsScreen(
     s: SettingsUi,
     onOnlyCharging: (Boolean) -> Unit,
     onWaitCharge: (Boolean) -> Unit,
-    onConnectDrive: () -> Unit,
-    onSyncDrive: () -> Unit,
-    onDisconnectDrive: () -> Unit,
     onExportMd: () -> Unit,
     onExportJson: () -> Unit,
     onSetup: () -> Unit,
@@ -915,45 +917,34 @@ fun SettingsScreen(
     onBack: (() -> Unit)? = null,
 ) {
     val c = Life.c
+    var enginesOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = side, end = side, top = if (onBack != null) 8.dp else 16.dp, bottom = 32.dp)) {
         item {
             onBack?.let { TextAction("‹ Oggi", it) }
             ScreenHeader(null, "Opzioni", Modifier.padding(top = if (onBack != null) 0.dp else 0.dp))
         }
 
+
         item { Group("Dati per Claude") }
         item { DataGroup(s, onDataSave, onDataSend, onDataTest, onDataDisconnect) }
 
         if (s.engines.isNotEmpty()) {
+            // Una riga sola: il motore scelto. Le alternative si aprono solo se servono (quasi mai).
             item { Group("Motore di trascrizione") }
-            items(s.engines) { e ->
-                EngineRowView(e) { onEngine(e.key) }
-                Hairline()
-            }
             item {
-                NavRow("Confronta i motori sulle ultime frasi", onClick = onCompare)
+                val sel = s.engines.firstOrNull { it.selected }
+                NavRow("${sel?.label ?: "Automatico"}${sel?.state?.takeIf { it != "Pronto" }?.let { " · $it" }.orEmpty()}",
+                    onClick = { enginesOpen = !enginesOpen })
                 Hairline()
             }
-        }
-
-        item { Group("Google Drive") }
-        item {
-            if (!s.driveConfigured) {
-                Text(
-                    "Copia le trascrizioni in un file Lifelog.md sul tuo Drive e lo tiene aggiornato. Claude lo legge con il connettore Google Drive.",
-                    style = Type.text, color = c.second
-                )
-                Text("Nella finestra che si apre: menu in alto a sinistra, poi Drive, poi Salva.", style = Type.meta, color = c.second, modifier = Modifier.padding(top = 8.dp))
-                TextAction("Collega Google Drive", onConnectDrive, modifier = Modifier.padding(top = 6.dp))
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusDot(c.accent); Spacer(Modifier.width(9.dp))
-                    Text("Collegato a Lifelog.md", style = Type.rowTitle, color = c.text)
+            if (enginesOpen) {
+                items(s.engines.filter { it.key != "GOOGLE" || it.selected }) { e ->
+                    EngineRowView(e) { onEngine(e.key) }
+                    Hairline()
                 }
-                if (s.driveStatus.isNotBlank()) Text(s.driveStatus, style = Type.meta, color = c.second, modifier = Modifier.padding(top = 4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(24.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    TextAction("Sincronizza ora", onSyncDrive)
-                    TextAction("Scollega", onDisconnectDrive, color = c.second)
+                item {
+                    NavRow("Confronta i motori sulle ultime frasi", onClick = onCompare)
+                    Hairline()
                 }
             }
         }
