@@ -15,6 +15,7 @@ import it.iaco.lifelog.Db
 import it.iaco.lifelog.aree.Aree
 import it.iaco.lifelog.briefing.Briefing
 import it.iaco.lifelog.memory.Memory
+import it.iaco.lifelog.people.Enroll
 import it.iaco.lifelog.people.People
 import it.iaco.lifelog.people.Speakers
 import org.json.JSONArray
@@ -106,14 +107,36 @@ object Assistant {
         fun markLine(ms: Long) {
             sb.append(Instant.ofEpochMilli(ms).atZone(zone).format(hms)).append(" ★ Iaco ha segnato questo momento\n")
         }
-        for (s in segs) {
-            val t = s.text?.trim().orEmpty()
-            if (t.isEmpty()) continue
+        val lines = segs.filter { !it.text.isNullOrBlank() }
+        val places = lines.map { placeOf(it.startMs) }
+        // Conversazioni lunghe senza Iaco: non si inviano (vedi Terzi). Solo se la sua voce è stata insegnata.
+        val hidden: Map<Int, Terzi.Blocco> = if (ctx == null || !Enroll.done(ctx)) emptyMap() else runCatching {
+            val righe = lines.mapIndexed { i, s ->
+                val chi = when (val w = Speakers.label(s.voice, voices)) {
+                    Speakers.ME_NAME -> Terzi.Chi.IACO
+                    "?" -> Terzi.Chi.INCERTO
+                    else -> Terzi.Chi.ALTRO
+                }
+                Terzi.Riga(s.startMs, s.endMs, chi, s.id in tv, places[i])
+            }
+            Terzi.daTogliere(righe, marks.map { it.ms }).associateBy { it.da }
+        }.getOrDefault(emptyMap())
+        var skipTo = -1
+        for ((i, s) in lines.withIndex()) {
+            if (i <= skipTo) continue
+            val t = s.text!!.trim()
             while (marks.isNotEmpty() && marks.first().ms < s.startMs) markLine(marks.removeFirst().ms)
-            val place = placeOf(s.startMs)
+            val place = places[i]
             if (place != lastPlace) {
                 sb.append("\n— luogo: ").append(place ?: "in giro").append(" —\n")
                 lastPlace = place
+            }
+            val b = hidden[i]
+            if (b != null) {
+                sb.append(Instant.ofEpochMilli(s.startMs).atZone(zone).format(hms))
+                    .append(" (conversazione senza Iaco, ${b.minuti} min, non inviata)\n")
+                skipTo = b.a
+                continue
             }
             val who = Speakers.label(s.voice, voices)
             sb.append(Instant.ofEpochMilli(s.startMs).atZone(zone).format(hms)).append(" ")
