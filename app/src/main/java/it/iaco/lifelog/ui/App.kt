@@ -99,7 +99,7 @@ fun App(resumeTick: Int) {
     var route by remember { mutableStateOf<Route>(if (prefs.onboardingDone) Route.Main else Route.Setup) }
     var tab by remember { mutableStateOf(Tab.TODAY) }
     var searchQuery by remember { mutableStateOf("") }
-    val openPerson: (String) -> Unit = { name -> route = Route.Person(name) }
+    val openPerson: (String) -> Unit = { name -> route = if (name == VOICE_SETUP_SLUG) Route.People else Route.Person(name) }
     val searchFor: (String) -> Unit = { name -> searchQuery = name; tab = Tab.SEARCH; route = Route.Main }
     val openArea: (String) -> Unit = { a -> route = if (a == "seral") Route.Seral else Route.Uni }
     var tick by remember { mutableIntStateOf(0) }
