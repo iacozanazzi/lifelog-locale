@@ -128,7 +128,8 @@ class VoiceBank(initial: List<Voice>) {
 
     private fun learn(v: Voice, e: FloatArray, seconds: Double, atMs: Long) {
         // Media mobile pesata sulla durata, con un tetto: la voce può cambiare un po' nel tempo (raffreddore, posto).
-        val w = (seconds / (v.seconds + seconds)).coerceIn(0.02, 0.1).toFloat()
+        // La voce di Iaco (insegnata a parte) si sposta pochissimo: non deve assorbire chi gli sta vicino.
+        val w = (seconds / (v.seconds + seconds)).coerceIn(0.01, if (v.isMe) 0.03 else 0.1).toFloat()
         val c = Vec.norm(FloatArray(e.size) { v.centroid[it] * (1 - w) + e[it] * w })
         val samples = if (v.samples.size < MAX_SAMPLES && v.samples.none { Vec.cos(it, e) > 0.9f }) v.samples + listOf(e)
         else if (v.samples.size >= MAX_SAMPLES && seconds >= 4) v.samples.drop(1) + listOf(e) else v.samples
