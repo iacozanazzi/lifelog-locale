@@ -32,6 +32,20 @@ class VoiceBankTest {
         assertNotNull(a); assertNotNull(b); assertNotEquals(a, b)
     }
 
+    @Test fun laVoceDiIacoNonSiSposta() {
+        val iaco = base()
+        val me = Voice(Voice.ME, 0, null, null, iaco, listOf(iaco), 40.0, 0, 0, 0)
+        val bank = VoiceBank(listOf(me))
+        // Pezzi con Iaco e un'altra persona insieme: simili a Iaco, ma l'impronta insegnata deve restare quella.
+        val altro = base()
+        repeat(300) { i ->
+            val mix = Vec.norm(FloatArray(iaco.size) { iaco[it] * 0.8f + altro[it] * 0.2f })
+            bank.assign(mix, 5.0, 1000L + i)
+        }
+        assertEquals(1f, Vec.cos(bank.get(Voice.ME)!!.centroid, iaco), 1e-5f)
+        assertEquals(1, bank.get(Voice.ME)!!.samples.size)
+    }
+
     @Test fun shortPiecesNeverCreateVoices() {
         val bank = VoiceBank(emptyList())
         assertNull(bank.assign(base(), 1.2, 1).voice)
