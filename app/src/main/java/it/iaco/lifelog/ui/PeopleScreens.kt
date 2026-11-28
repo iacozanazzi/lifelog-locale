@@ -57,7 +57,7 @@ data class PeopleUi(
 )
 
 /** Registrazione guidata della voce di Iaco: null = ferma, altrimenti secondi rimasti. */
-data class EnrollUi(val secondsLeft: Int? = null, val message: String? = null)
+data class EnrollUi(val secondsLeft: Int? = null, val message: String? = null, val ok: Boolean = false)
 
 data class PersonUi(
     val slug: String,
@@ -90,6 +90,13 @@ data class PeopleTodayRow(val slug: String, val name: String, val text: String, 
 
 // =============================================================== Persone (elenco)
 
+/** Voci senza nome mostrate prima di "Altre N voci". */
+private const val UNKNOWN_SHOWN = 3
+
+/**
+ * Ordine: prima la tua voce (finché non è insegnata, è l'unica cosa da fare), poi le voci a cui dare un nome,
+ * poi le persone. Le cose tecniche (come vanno le voci, cancella impronte) stanno in fondo, piccole.
+ */
 @Composable
 fun PeopleScreen(
     s: PeopleUi,
@@ -103,85 +110,119 @@ fun PeopleScreen(
 ) {
     val c = Life.c
     var confirmForget by rememberSaveable { mutableStateOf(false) }
+    var allVoices by rememberSaveable { mutableStateOf(false) }
+    val showSetup = s.model != VoiceModelState.READY || !s.meEnrolled || enroll.secondsLeft != null || enroll.message != null
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 40.dp)) {
         item {
             TextAction("‹ Indietro", onBack)
             ScreenHeader(null, "Persone")
         }
 
-        when (s.model) {
-            VoiceModelState.MISSING -> item {
-                Card {
-                    Text("Riconoscere le voci", style = Type.meta.copy(fontWeight = FontWeight.Bold), color = c.text)
-                    Text(
-                        "Lifelog può capire chi sta parlando e scrivere il nome davanti a ogni frase.",
-                        style = Type.section.copy(fontSize = 21.sp, lineHeight = 26.sp), color = c.text, modifier = Modifier.padding(top = 6.dp)
-                    )
-                    Text(
-                        "Scarica un modello da 29 MB. Le impronte delle voci restano solo su questo telefono: a Claude arrivano i nomi, mai le voci.",
-                        style = Type.text, color = c.second, modifier = Modifier.padding(top = 8.dp)
-                    )
-                    SolidButton("Scarica e attiva", onDownload, modifier = Modifier.padding(top = 14.dp))
-                }
-            }
-            VoiceModelState.DOWNLOADING -> item {
-                Text("Scarico il riconoscimento delle voci…", style = Type.meta, color = c.accent, modifier = Modifier.padding(top = 14.dp))
-            }
-            VoiceModelState.READY -> {
-                if (s.diag != null) item {
-                    Text(s.diag, style = Type.meta, color = c.second, modifier = Modifier.padding(top = 14.dp))
-                }
-                item { EnrollBlock(s.meEnrolled, enroll, onEnroll) }
-            }
-        }
+        if (showSetup) item { VoiceSetup(s, enroll, onDownload, onEnroll) }
 
         if (s.unknown.isNotEmpty()) {
-            item { SectionTitle("Voci da riconoscere", "Tocca una voce, leggi cosa ha detto e dalle un nome una volta sola.") }
-            items(s.unknown, key = { "u" + it.id }) { u ->
+            item { SectionTitle("Chi sono queste voci?", "Leggi cosa hanno detto e dai un nome una volta sola.") }
+            val shown = if (allVoices) s.unknown else s.unknown.take(UNKNOWN_SHOWN)
+            items(shown, key = { "u" + it.id }) { u ->
                 Column(Modifier.fillMaxWidth().clickable { onVoice(u.id) }.padding(vertical = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(u.label, style = Type.rowTitle, color = c.text, modifier = Modifier.weight(1f))
-                        Text("Dai un nome", style = Type.meta.copy(fontWeight = FontWeight.Bold), color = c.accent)
+                        Text("Dai un nome ›", style = Type.meta.copy(fontWeight = FontWeight.Bold), color = c.accent)
                     }
-                    Text(u.meta, style = Type.meta, color = c.second)
                     if (u.sample.isNotBlank()) Text("\"${u.sample}\"", style = Type.text, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    Text(u.meta, style = Type.meta, color = c.second, modifier = Modifier.padding(top = 2.dp))
                 }
                 Hairline()
             }
-        } else if (s.model == VoiceModelState.READY) item {
-            Text(
-                "Nessuna voce nuova da riconoscere. Le voci compaiono qui dopo almeno mezzo minuto di parlato.",
-                style = Type.meta, color = c.second, modifier = Modifier.padding(top = 14.dp)
-            )
+            val hidden = s.unknown.size - shown.size
+            if (hidden > 0) item { TextAction(if (hidden == 1) "Un'altra voce" else "Altre $hidden voci", { allVoices = true }, modifier = Modifier.padding(top = 6.dp)) }
         }
 
+        val none = s.followed.isEmpty() && s.others.isEmpty()
+        if (none) item {
+            SectionTitle("Le tue persone")
+            Text(
+                if (s.dataConfigured) "Ancora nessuna. Una persona compare qui quando Claude sente il suo nome in due giorni diversi, oppure quando dai un nome a una voce."
+                else "Collega i dati per Claude nelle Opzioni: le schede delle persone le scrive Claude di notte.",
+                style = Type.text, color = c.second, modifier = Modifier.padding(top = 4.dp)
+            )
+        }
         if (s.followed.isNotEmpty()) {
             item { SectionTitle("Seguite", "Ti avviso se non le senti da tre settimane.") }
             items(s.followed, key = { "f" + it.slug }) { p -> PersonRowView(p) { onPerson(p.slug) } }
         }
-        item {
-            SectionTitle(
-                "Tutte",
-                if (s.others.isEmpty() && s.followed.isEmpty())
-                    (if (s.dataConfigured) "Le schede nascono di notte, quando Claude sente un nome in almeno due giorni o quando dai un nome a una voce."
-                    else "Collega i dati per Claude nelle Opzioni: le schede delle persone le scrive Claude di notte.")
-                else null
-            )
+        if (s.others.isNotEmpty()) {
+            item { SectionTitle(if (s.followed.isEmpty()) "Le tue persone" else "Tutte le altre") }
+            items(s.others, key = { "o" + it.slug }) { p -> PersonRowView(p) { onPerson(p.slug) } }
         }
-        items(s.others, key = { "o" + it.slug }) { p -> PersonRowView(p) { onPerson(p.slug) } }
 
-        if (s.model == VoiceModelState.READY) item {
-            Spacer(Modifier.height(30.dp))
-            Hairline()
-            if (!confirmForget) TextAction("Cancella tutte le impronte delle voci", { confirmForget = true }, color = c.second, modifier = Modifier.padding(top = 10.dp))
-            else Column(Modifier.padding(top = 10.dp)) {
-                Text("Le frasi restano, ma tornano tutte senza nome. Non si può annullare.", style = Type.meta, color = c.text)
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    TextAction("Cancella", { confirmForget = false; onForgetAll() })
-                    TextAction("Annulla", { confirmForget = false }, color = c.second)
+        // In fondo, piccolo: come va il riconoscimento. Solo quando è attivo e la tua voce è già insegnata.
+        if (s.model == VoiceModelState.READY && !showSetup) item {
+            Column(Modifier.padding(top = 40.dp)) {
+                Text("RICONOSCIMENTO DELLE VOCI", style = Type.time.copy(letterSpacing = 0.6.sp), color = c.second)
+                Text(
+                    listOfNotNull(
+                        "La tua voce è insegnata.",
+                        s.diag,
+                        if (s.unknown.isEmpty()) "Le voci nuove compaiono qui dopo mezzo minuto di parlato." else null,
+                    ).joinToString(" "),
+                    style = Type.meta, color = c.second, modifier = Modifier.padding(top = 4.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    TextAction("Rifai la tua voce", onEnroll, color = c.second)
+                    if (!confirmForget) TextAction("Cancella le impronte", { confirmForget = true }, color = c.second)
+                }
+                if (confirmForget) Column(Modifier.padding(top = 6.dp)) {
+                    Text("Le frasi restano, ma tornano tutte senza nome. Non si può annullare.", style = Type.meta, color = c.text)
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        TextAction("Cancella", { confirmForget = false; onForgetAll() })
+                        TextAction("Annulla", { confirmForget = false }, color = c.second)
+                    }
                 }
             }
         }
+    }
+}
+
+/**
+ * Il primo passo, grande e in cima: senza la voce di Iaco tutte le frasi restano "?".
+ * Se il modello manca lo scarica prima; mentre registra mostra solo il conto alla rovescia.
+ */
+@Composable
+private fun VoiceSetup(s: PeopleUi, e: EnrollUi, onDownload: () -> Unit, onEnroll: () -> Unit) {
+    val c = Life.c
+    val big = Type.section.copy(fontSize = 26.sp, lineHeight = 31.sp)
+    Column(Modifier.fillMaxWidth().padding(top = 22.dp)) {
+        when {
+            e.secondsLeft != null -> {
+                Text("TI ASCOLTO", style = Type.time.copy(letterSpacing = 0.6.sp), color = c.accent)
+                Text("${e.secondsLeft}", style = Type.largeTitle.copy(fontSize = 64.sp, lineHeight = 66.sp), color = c.accent, modifier = Modifier.padding(top = 4.dp))
+                Text("Parla normalmente, da solo. Per esempio racconta com'è andata la giornata.", style = Type.text, color = c.second, modifier = Modifier.padding(top = 4.dp))
+            }
+            e.ok && e.message != null -> {
+                Text("FATTO", style = Type.time.copy(letterSpacing = 0.6.sp), color = c.accent)
+                Text("La tua voce è insegnata", style = big, color = c.text, modifier = Modifier.padding(top = 4.dp))
+                Text(e.message, style = Type.text, color = c.second, modifier = Modifier.padding(top = 6.dp))
+            }
+            else -> {
+                Text(if (s.meEnrolled) "LA TUA VOCE" else "PRIMO PASSO", style = Type.time.copy(letterSpacing = 0.6.sp), color = c.accent)
+                Text(if (s.meEnrolled) "Rifai la tua voce" else "Insegna all'app la tua voce", style = big, color = c.text, modifier = Modifier.padding(top = 4.dp))
+                Text(
+                    when (s.model) {
+                        VoiceModelState.MISSING -> "Prima serve il riconoscimento delle voci: 29 MB, una volta sola. Le impronte restano su questo telefono, a Claude arrivano solo i nomi."
+                        VoiceModelState.DOWNLOADING -> "Sto scaricando il riconoscimento delle voci. Tra poco puoi registrare."
+                        VoiceModelState.READY -> e.message ?: "Parla da solo per 40 secondi, con il telefono dove lo tieni di solito. Da lì le tue frasi avranno il tuo nome."
+                    },
+                    style = Type.text, color = if (e.message != null) c.text else c.second, modifier = Modifier.padding(top = 6.dp)
+                )
+                when (s.model) {
+                    VoiceModelState.MISSING -> SolidButton("Scarica (29 MB)", onDownload, modifier = Modifier.padding(top = 16.dp))
+                    VoiceModelState.DOWNLOADING -> SolidButton("Registra 40 secondi", {}, enabled = false, modifier = Modifier.padding(top = 16.dp))
+                    VoiceModelState.READY -> SolidButton(if (e.message != null) "Riprova" else "Registra 40 secondi", onEnroll, modifier = Modifier.padding(top = 16.dp))
+                }
+            }
+        }
+        Hairline(Modifier.padding(top = 24.dp))
     }
 }
 
@@ -330,29 +371,4 @@ fun VoiceScreen(
 @Composable
 fun PeopleTodayCard(rows: List<PeopleTodayRow>, onPerson: (String) -> Unit) {
     rows.forEachIndexed { i, r -> WatchRow("Persone", r.text, r.detail.firstOrNull().orEmpty()) { onPerson(r.slug) } }
-}
-
-
-/** "La tua voce": 40 secondi guidati, poi le frasi di Iaco hanno il suo nome. Sezione a righe, niente schede grigie. */
-@Composable
-private fun EnrollBlock(enrolled: Boolean, e: EnrollUi, onEnroll: () -> Unit) {
-    val c = Life.c
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-        Text("La tua voce", style = Type.meta.copy(fontWeight = FontWeight.Bold), color = c.text)
-        when {
-            e.secondsLeft != null -> {
-                Text("Ti ascolto… ${e.secondsLeft} s", style = Type.section.copy(fontSize = 21.sp, lineHeight = 26.sp), color = c.accent, modifier = Modifier.padding(top = 6.dp))
-                Text("Parla normalmente, per esempio racconta com'è andata la giornata.", style = Type.text, color = c.second, modifier = Modifier.padding(top = 6.dp))
-            }
-            else -> {
-                Text(
-                    e.message ?: if (enrolled) "Insegnata: le frasi con la tua voce hanno il tuo nome." else
-                        "Parla da solo per 40 secondi, con il telefono dove lo tieni di solito. Da quel momento le tue frasi avranno il tuo nome.",
-                    style = Type.text, color = c.second, modifier = Modifier.padding(top = 6.dp)
-                )
-                TextAction(if (enrolled) "Rifai" else "Inizia (40 secondi)", onEnroll, modifier = Modifier.padding(top = 6.dp))
-            }
-        }
-        Hairline(Modifier.padding(top = 14.dp))
-    }
 }

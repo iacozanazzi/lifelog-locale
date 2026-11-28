@@ -45,6 +45,20 @@ class PeopleScreenshotTest {
         dataConfigured = true,
     )
 
+    /** La situazione vera di oggi: voce di Iaco non insegnata, nessuna voce riconosciuta, nessuna scheda. */
+    private val vuota = PeopleUi(
+        model = VoiceModelState.READY, diag = "Ieri: 0 frasi su 312 con una voce riconosciuta.", meKnown = false,
+        unknown = emptyList(), followed = emptyList(), others = emptyList(), dataConfigured = true, meEnrolled = false,
+    )
+
+    @Test fun primaVuota() = shot("p0a-prima-vuota") { PeopleScreenPrima(vuota, {}, {}, {}, {}, {}) }
+    @Test fun dopoVuota() = shot("p0b-dopo-vuota") { PeopleScreen(vuota, {}, {}, {}, {}, {}) }
+    @Test fun primaPiena() = shot("p0c-prima-piena") { PeopleScreenPrima(people.copy(diag = vuota.diag, meEnrolled = true), {}, {}, {}, {}, {}) }
+    @Test fun dopoPiena() = shot("p0d-dopo-piena") {
+        PeopleScreen(people.copy(diag = "Ieri: 41 frasi su 300 con una voce riconosciuta.", meEnrolled = true), {}, {}, {}, {}, {})
+    }
+    @Test fun dopoRegistra() = shot("p0e-dopo-registra") { PeopleScreen(vuota, {}, {}, {}, {}, {}, enroll = EnrollUi(secondsLeft = 27)) }
+
     @Test fun list() = shot("p1-persone") { PeopleScreen(people, {}, {}, {}, {}, {}) }
 
     @Test fun listOff() = shot("p2-persone-da-attivare") {
