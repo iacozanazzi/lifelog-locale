@@ -33,9 +33,12 @@ class Prefs(context: Context) {
         get() = sp.getInt("min_charge", 80)
         set(v) = sp.edit().putInt("min_charge", v).apply()
 
-    /** Temperatura batteria oltre la quale ci si ferma (gradi C). */
+    /**
+     * Temperatura batteria oltre la quale ci si ferma (gradi C). Era 37,5: il 30/11 in carica la batteria
+     * stava a 37,6 e la coda non andava avanti. Le batterie al litio reggono bene fino a 40-45 °C.
+     */
     var maxBatteryTemp: Float
-        get() = sp.getFloat("max_temp", 37.5f)
+        get() = sp.getFloat("max_temp", 40f)
         set(v) = sp.edit().putFloat("max_temp", v).apply()
 
     /** Trascrizione forzata da Iaco: continua anche senza carica finché non finisce o lui la ferma. */
