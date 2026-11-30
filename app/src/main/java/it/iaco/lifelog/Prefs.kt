@@ -44,6 +44,11 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean("force_transcribe", v).apply()
 
     /** Ultimo messaggio di stato della trascrizione, da mostrare in app. */
+    /** Ultimo pezzo trascritto (ms epoch): per capire da GitHub se la coda è ferma. */
+    var lastTranscribedAt: Long
+        get() = sp.getLong("last_transcribed_at", 0L)
+        set(v) = sp.edit().putLong("last_transcribed_at", v).apply()
+
     var transcribeStatus: String
         get() = sp.getString("transcribe_status", "") ?: ""
         set(v) = sp.edit().putString("transcribe_status", v).apply()

@@ -92,6 +92,7 @@ class RefineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val ctx = applicationContext
         val prefs = Prefs(ctx)
         runCatching { Refine.cleanup(ctx) }
+        Inflight.recover(ctx, "whisper")
         val forced = prefs.forceTranscribe
         if (Refine.queue(ctx).isEmpty()) { Force.finished(ctx); return Result.success() }
         if (!Models.whisperReady(ctx)) {
@@ -144,8 +145,13 @@ class RefineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 if (isStopped || System.currentTimeMillis() > deadline) return true
                 if (db.pendingCount() > 0 || Throttle.blockReason(ctx, false) != null) return true
                 val id = f.nameWithoutExtension.substringAfter('_').toLongOrNull()
-                if (id != null && f.exists()) {
-                    val text = asr.transcribe(Pcm.read(f)).trim()
+                val key = "refine:${f.name}"
+                // Ha fatto cadere Whisper due volte: resta il testo di Parakeet.
+                if (Inflight.shouldSkip(ctx, key)) Inflight.skipped(ctx, key)
+                else if (id != null && f.exists()) {
+                    val text = try { Inflight.guard(ctx, "whisper", key) { asr.transcribe(Pcm.read(f)).trim() } }
+                    catch (e: Exception) { Log.w("Refine", "blocco ${f.name}", e); continue }
+                    if (text.isNotBlank()) Inflight.progress(ctx)
                     if (Refine.accept(text) && db.replaceText(id, text)) changed++
                 }
                 f.delete()

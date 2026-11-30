@@ -80,6 +80,8 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         val ctx = applicationContext
         val prefs = Prefs(ctx)
         val manual = prefs.forceTranscribe
+        // Il giro prima è morto a metà di un pezzo (crash di un modello)? Una caduta in più per quel pezzo.
+        Inflight.recover(ctx, SLOT)
         // Se il motore scelto non è ancora pronto (es. Whisper in download) uso Parakeet.
         val engine = listOf(prefs.engine, Engine.PARAKEET).firstOrNull { AsrFactory.ready(ctx, it) } ?: run {
             prefs.transcribeStatus = "Il modello di trascrizione non è ancora scaricato"
@@ -151,7 +153,12 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                 }
                 val all = db.pendingBatch(40)
                 if (all.isEmpty()) return Outcome.DONE
-                val tags = try { Sfondo.tagAll(tagger, db, all) } catch (_: Throwable) { emptyMap() }
+                // Questo gruppo di 40 ha già fatto cadere l'app due volte durante TV/voci: lo si fa solo con Parakeet.
+                val batchKey = "batch:${all.first().id}"
+                val safe = Inflight.shouldSkip(ctx, batchKey)
+                val tags = if (safe) db.sfondoOf(all.map { it.id }) else try {
+                    Inflight.guard(ctx, SLOT, batchKey) { Sfondo.tagAll(tagger, db, all) }
+                } catch (_: Throwable) { emptyMap() }
                 // Solo musica: non si trascrive (Whisper inventerebbe frasi) e l'audio si butta subito.
                 val music = all.filter { tags[it.id] == Sfondo.MUSICA }
                 if (music.isNotEmpty()) {
@@ -161,27 +168,42 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                 }
                 val batch = all
                 // Prima di tutto si dividono i pezzi con più persone; poi si rilegge la coda con gli interventi nuovi.
-                if (splitter != null && speakers != null) {
-                    val split = try { splitTurns(db, splitter, speakers, batch.filter { tags[it.id] != Sfondo.TV }, tags, deadline) }
+                if (!safe && splitter != null && speakers != null) {
+                    val split = try { splitTurns(ctx, db, splitter, speakers, batch.filter { tags[it.id] != Sfondo.TV }, tags, deadline) }
                     catch (e: Throwable) { Log.w("TranscribeWorker", "turni", e); false }
                     if (split) continue
                 }
                 // Le voci della TV non devono insegnare niente al riconoscimento delle persone.
-                try { speakers?.labelAll(batch.filter { tags[it.id] != Sfondo.TV }) } catch (_: Throwable) {}
+                if (!safe) try {
+                    Inflight.guard(ctx, SLOT, batchKey) { speakers?.labelAll(batch.filter { tags[it.id] != Sfondo.TV }) }
+                } catch (_: Throwable) {}
                 // "tv" come voce finta: un blocco non mescola TV e persone vere.
-                val voiceOf = (speakers?.voices ?: emptyMap()) + batch.filter { tags[it.id] == Sfondo.TV }.associate { it.id to "__tv" }
+                val voiceOf = (if (safe) emptyMap<Long, String?>() else speakers?.voices ?: emptyMap()) + batch.filter { tags[it.id] == Sfondo.TV }.associate { it.id to "__tv" }
                 val group = Chunker.next(batch, voiceOf) ?: return Outcome.DONE
+                // Un pezzo che ha fatto cadere il modello due volte si salta: meglio perdere 25 s che tutta la coda.
+                val groupKey = "group:${group.first().id}"
+                if (Inflight.shouldSkip(ctx, groupKey)) {
+                    Log.w("TranscribeWorker", "salto il pezzo ${group.first().id}: ha fatto cadere il modello")
+                    db.markGroup(group, "")
+                    group.forEach { g -> g.audioPath?.let { File(it).delete() } }
+                    Inflight.skipped(ctx, groupKey)
+                    if (safe) Inflight.skipped(ctx, batchKey)
+                    done += group.size
+                    continue
+                }
                 val isTv = group.sumOf { if (tags[it.id] == Sfondo.TV) it.endMs - it.startMs else 0L } * 2 >
                     group.sumOf { it.endMs - it.startMs }
                 runCatching { if (tags[group.first().id] != null || isTv) db.setSfondoTag(group.first().id, if (isTv) Sfondo.TV else Sfondo.NO) }
                 val audio = Chunker.audioOf(group)
-                val raw = if (audio.isEmpty()) "" else asr.transcribe(audio)
+                val raw = if (audio.isEmpty()) "" else Inflight.guard(ctx, SLOT, groupKey) { asr.transcribe(audio) }
                 val whisperNow = engine == Engine.WHISPER || (asr as? AutoAsr)?.lastWasWhisper == true
                 // Whisper sul silenzio o sul rumore inventa frasi come "Grazie a tutti.": si buttano.
                 // Solo punteggiatura ("...") non è una frase.
                 val text = if ((whisperNow && Hallucination.isFake(raw)) || raw.none { it.isLetterOrDigit() }) "" else raw
                 db.markGroup(group, text)
-                if (!isTv) try { speakers?.finishGroup(group) } catch (_: Throwable) {}
+                if (!isTv && !safe) try { Inflight.guard(ctx, SLOT, groupKey) { speakers?.finishGroup(group) } } catch (_: Throwable) {}
+                prefs.lastTranscribedAt = System.currentTimeMillis()
+                if (raw.isNotBlank()) Inflight.progress(ctx, batchKey)
                 if (audio.isNotEmpty()) Recent.save(ctx, group.first().startMs, audio)
                 // Seconda passata con Whisper in carica: si tiene l'audio del blocco finché non è rifinito.
                 val usedWhisper = engine == Engine.WHISPER || (asr as? AutoAsr)?.lastWasWhisper == true
@@ -212,7 +234,7 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
      * di tutti i suoi interventi insieme. true se almeno un pezzo è stato diviso (la coda è cambiata).
      */
     private fun splitTurns(
-        db: Db, splitter: Turns.Splitter, speakers: Speakers.Labeler,
+        ctx: Context, db: Db, splitter: Turns.Splitter, speakers: Speakers.Labeler,
         segs: List<Segment>, tags: Map<Long, String>, deadline: Long,
     ): Boolean {
         val checked = db.turniOf(segs.map { it.id })
@@ -220,32 +242,40 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         for (s in segs) {
             if (s.id in checked || isStopped) continue
             val f = s.audioPath?.let { File(it) }?.takeIf { it.exists() }
-            if (f == null || s.endMs - s.startMs < Turns.MIN_SPLIT_MS) { db.setTurniChecked(s.id); continue }
-            val audio = Pcm.read(f)
-            val turns = splitter.split(audio)
-            if (turns.size <= 1 || audio.isEmpty()) { db.setTurniChecked(s.id); continue }
-            val sr = Models.SAMPLE_RATE
-            fun idx(t: Float) = (t * sr).toInt().coerceIn(0, audio.size)
-            fun cut(t: Turns.Turn) = audio.copyOfRange(idx(t.start), idx(t.end))
-            val voiceOf = turns.groupBy { it.spk }.mapValues { (_, ts) ->
-                val pieces = ts.map { cut(it) }
-                val joined = FloatArray(pieces.sumOf { it.size })
-                var o = 0
-                for (p in pieces) { p.copyInto(joined, o); o += p.size }
-                runCatching { speakers.assignAudio(joined, s.startMs) }.getOrNull()
+            val key = "split:${s.id}"
+            // Ha già fatto cadere l'app due volte: non si divide, si trascrive intero.
+            if (Inflight.shouldSkip(ctx, key)) { Inflight.skipped(ctx, key); db.setTurniChecked(s.id); continue }
+            // Divisione e voci di ogni intervento (modelli nativi): se l'app cade qui, si sa su quale pezzo.
+            val didSplit = Inflight.guard(ctx, SLOT, key) {
+                if (f == null || s.endMs - s.startMs < Turns.MIN_SPLIT_MS) { db.setTurniChecked(s.id); return@guard false }
+                val audio = Pcm.read(f)
+                val turns = splitter.split(audio)
+                if (turns.size <= 1 || audio.isEmpty()) { db.setTurniChecked(s.id); return@guard false }
+                val sr = Models.SAMPLE_RATE
+                fun idx(t: Float) = (t * sr).toInt().coerceIn(0, audio.size)
+                fun cut(t: Turns.Turn) = audio.copyOfRange(idx(t.start), idx(t.end))
+                val voiceOf = turns.groupBy { it.spk }.mapValues { (_, ts) ->
+                    val pieces = ts.map { cut(it) }
+                    val joined = FloatArray(pieces.sumOf { it.size })
+                    var o = 0
+                    for (p in pieces) { p.copyInto(joined, o); o += p.size }
+                    runCatching { speakers.assignAudio(joined, s.startMs) }.getOrNull()
+                }
+                val dur = s.endMs - s.startMs
+                val parts = turns.mapIndexed { i, t ->
+                    val out = File(f.parentFile, "${f.nameWithoutExtension}_t$i.${f.extension}")
+                    out.writeBytes(Pcm.toBytes(cut(t)))
+                    val m = voiceOf[t.spk]
+                    Db.Part(
+                        s.startMs + dur * idx(t.start) / audio.size, s.startMs + dur * idx(t.end) / audio.size,
+                        out.absolutePath, m?.voice, m?.score,
+                    )
+                }
+                db.splitSegment(s, parts, tags[s.id])
+                f.delete()
+                true
             }
-            val dur = s.endMs - s.startMs
-            val parts = turns.mapIndexed { i, t ->
-                val out = File(f.parentFile, "${f.nameWithoutExtension}_t$i.${f.extension}")
-                out.writeBytes(Pcm.toBytes(cut(t)))
-                val m = voiceOf[t.spk]
-                Db.Part(
-                    s.startMs + dur * idx(t.start) / audio.size, s.startMs + dur * idx(t.end) / audio.size,
-                    out.absolutePath, m?.voice, m?.score,
-                )
-            }
-            db.splitSegment(s, parts, tags[s.id])
-            f.delete()
+            if (!didSplit) continue
             any = true
             if (System.currentTimeMillis() > deadline) break
         }
@@ -254,6 +284,7 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
 
     companion object {
         const val NAME = "transcribe"
+        private const val SLOT = "trascrizione"
         private const val KEY_MANUAL = "manual"
 
         fun schedule(
