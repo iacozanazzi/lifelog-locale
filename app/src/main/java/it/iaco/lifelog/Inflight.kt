@@ -49,7 +49,8 @@ object Inflight {
             ok = true
             return r
         } catch (e: Throwable) {
-            if (e !is kotlinx.coroutines.CancellationException) strike(ctx, key)
+            // Rete (Mac spento o fuori casa) non è colpa del pezzo: non conta.
+            if (e !is kotlinx.coroutines.CancellationException && e !is java.io.IOException) strike(ctx, key)
             throw e
         } finally {
             end(ctx, slot, key, ok)

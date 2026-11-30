@@ -68,7 +68,7 @@ object Refine {
     /** Parte da sola in carica (o subito, se Iaco l'ha forzata); se la trascrizione è ancora in corso, aspetta. */
     fun schedule(ctx: Context, delayMinutes: Long = 0, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
         val req = OneTimeWorkRequestBuilder<RefineWorker>()
-            .setConstraints(Constraints.Builder().setRequiresCharging(!Prefs(ctx).forceTranscribe).build())
+            .setConstraints(Constraints.Builder().setRequiresCharging(!Prefs(ctx).forceTranscribe && !Mac.recent(ctx)).build())
             .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
             .build()
         WorkManager.getInstance(ctx).enqueueUniqueWork(NAME, policy, req)
@@ -95,11 +95,13 @@ class RefineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         Inflight.recover(ctx, "whisper")
         val forced = prefs.forceTranscribe
         if (Refine.queue(ctx).isEmpty()) { Force.finished(ctx); return Result.success() }
-        if (!Models.whisperReady(ctx)) {
+        val db = Db.get(ctx)
+        // Mac a portata: rifinisce lui, senza carica e senza il Whisper del telefono.
+        val macBase = if (db.pendingCount() == 0) Mac.find(ctx) else null
+        if (macBase == null && !Models.whisperReady(ctx)) {
             if (forced) prefs.transcribeStatus = "Aspetto che Whisper finisca di scaricarsi"
             Refine.ensureWhisper(ctx); Refine.schedule(ctx, if (forced) 10 else 60, ExistingWorkPolicy.APPEND_OR_REPLACE); return Result.success()
         }
-        val db = Db.get(ctx)
         // Prima la trascrizione di Parakeet, poi la rifinitura: mai due modelli grandi insieme.
         val block = Throttle.blockReason(ctx, manual = false)
         if (db.pendingCount() > 0 || block != null) {
@@ -112,10 +114,16 @@ class RefineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "lifelog-refine")
         }
         val more = try {
-            withContext(executor.asCoroutineDispatcher()) { run(ctx, db, prefs) }
+            withContext(executor.asCoroutineDispatcher()) { run(ctx, db, prefs, macBase) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
+            if (e is java.io.IOException && macBase != null) {
+                Mac.lost(ctx)
+                prefs.transcribeStatus = "Il Mac non risponde più: rifinisco sul telefono quando è in carica"
+                Refine.schedule(ctx, 15, ExistingWorkPolicy.APPEND_OR_REPLACE)
+                return Result.success()
+            }
             Log.e("Refine", "errore", e)
             prefs.transcribeStatus = "Rifinitura con Whisper in pausa: ${e.message}"
             Refine.schedule(ctx, 30, ExistingWorkPolicy.APPEND_OR_REPLACE)
@@ -136,9 +144,9 @@ class RefineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     }
 
     /** true = resta altro da fare. */
-    private suspend fun run(ctx: Context, db: Db, prefs: Prefs): Boolean {
+    private suspend fun run(ctx: Context, db: Db, prefs: Prefs, macBase: String?): Boolean {
         val deadline = System.currentTimeMillis() + 8 * 60_000
-        val asr = AsrFactory.create(ctx, Engine.WHISPER, 4)
+        val asr = if (macBase != null) MacAsr(ctx, macBase) else AsrFactory.create(ctx, Engine.WHISPER, 4)
         var changed = 0
         try {
             for (f in Refine.queue(ctx)) {
@@ -150,6 +158,7 @@ class RefineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 if (Inflight.shouldSkip(ctx, key)) Inflight.skipped(ctx, key)
                 else if (id != null && f.exists()) {
                     val text = try { Inflight.guard(ctx, "whisper", key) { asr.transcribe(Pcm.read(f)).trim() } }
+                    catch (e: java.io.IOException) { throw e }
                     catch (e: Exception) { Log.w("Refine", "blocco ${f.name}", e); continue }
                     if (text.isNotBlank()) Inflight.progress(ctx)
                     if (Refine.accept(text) && db.replaceText(id, text)) changed++

@@ -39,6 +39,7 @@ object Throttle {
     /** Limiti che valgono anche quando Iaco forza la trascrizione: proteggono la batteria. */
     const val HARD_TEMP_C = 42f
     private const val HARD_MIN_PERCENT = 15
+    private const val MAC_MIN_PERCENT = 25
 
     /** null = si può lavorare; altrimenti il motivo per aspettare. */
     fun blockReason(ctx: Context, manual: Boolean): String? {
@@ -60,6 +61,10 @@ object Throttle {
             return "Pausa: il telefono è caldo"
         }
         if (pm.isPowerSaveMode && !b.plugged) return "Pausa: risparmio energetico attivo"
+        // Il Mac è a portata: il lavoro pesante lo fa lui, non serve la carica.
+        if (Mac.recent(ctx)) {
+            return if (!b.plugged && b.percent < MAC_MIN_PERCENT) "Mac trovato, ma batteria al ${b.percent}%: metti in carica" else null
+        }
         if (p.onlyWhileCharging && !b.plugged) return "In attesa: trascrivo quando metti in carica"
         if (p.onlyWhileCharging && p.minChargePercent > 0 && b.percent < p.minChargePercent) {
             return "In attesa: carica al ${b.percent}%, comincio dal ${p.minChargePercent}%"
@@ -88,6 +93,8 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             return Result.success()
         }
         val db = Db.get(ctx)
+        // Mac acceso sulla stessa rete: trascrive lui, con Whisper grande (niente seconda passata).
+        val macBase = if (db.pendingCount() > 0) Mac.find(ctx) else null
         if (db.pendingCount() == 0) {
             prefs.transcribeStatus = "Tutto trascritto"
             // Forzata: passa subito alla rifinitura con Whisper, anche senza carica.
@@ -100,7 +107,8 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             return Result.success()
         }
         // Forzata: notifica fissa con "Ferma", così Android non la sospende a schermo spento.
-        if (prefs.forceTranscribe) runCatching { setForeground(Force.foreground(ctx, "Trascrivo con ${engine.label}…")) }
+        val label = if (macBase != null) "il Mac" else engine.label
+        if (prefs.forceTranscribe) runCatching { setForeground(Force.foreground(ctx, "Trascrivo con $label…")) }
 
         val executor = Executors.newSingleThreadExecutor { r ->
             Thread({
@@ -109,7 +117,7 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             }, "lifelog-asr")
         }
         val outcome = try {
-            withContext(executor.asCoroutineDispatcher()) { runBatch(ctx, db, prefs, manual, engine) }
+            withContext(executor.asCoroutineDispatcher()) { runBatch(ctx, db, prefs, manual, engine, macBase) }
         } finally {
             executor.shutdown()
         }
@@ -132,11 +140,13 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
 
     private enum class Outcome { DONE, MORE, PAUSED, STOPPED }
 
-    private suspend fun runBatch(ctx: Context, db: Db, prefs: Prefs, manual: Boolean, engine: Engine): Outcome {
+    private suspend fun runBatch(ctx: Context, db: Db, prefs: Prefs, manual: Boolean, engine: Engine, macBase: String?): Outcome {
         val deadline = System.currentTimeMillis() + 8 * 60_000
-        prefs.transcribeStatus = "Carico ${engine.label}…"
+        val label = if (macBase != null) "il Mac" else engine.label
+        prefs.transcribeStatus = "Carico $label…"
         val threads = if (engine != Engine.PARAKEET && Throttle.battery(ctx).plugged) 4 else 2
-        val asr = AsrFactory.create(ctx, engine, threads)
+        val asr = if (macBase != null) MacAsr(ctx, macBase) else AsrFactory.create(ctx, engine, threads)
+        val onMac = macBase != null
         // Persone: chi parla. Nessun effetto se il modello delle voci non è scaricato; ogni errore → voce sconosciuta.
         val speakers = try { Speakers.Labeler.createOrNull(ctx) } catch (_: Throwable) { null }
         // Sfondo: TV, radio e musica. Nessun effetto se il modello non è scaricato.
@@ -196,7 +206,7 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                 runCatching { if (tags[group.first().id] != null || isTv) db.setSfondoTag(group.first().id, if (isTv) Sfondo.TV else Sfondo.NO) }
                 val audio = Chunker.audioOf(group)
                 val raw = if (audio.isEmpty()) "" else Inflight.guard(ctx, SLOT, groupKey) { asr.transcribe(audio) }
-                val whisperNow = engine == Engine.WHISPER || (asr as? AutoAsr)?.lastWasWhisper == true
+                val whisperNow = onMac || engine == Engine.WHISPER || (asr as? AutoAsr)?.lastWasWhisper == true
                 // Whisper sul silenzio o sul rumore inventa frasi come "Grazie a tutti.": si buttano.
                 // Solo punteggiatura ("...") non è una frase.
                 val text = if ((whisperNow && Hallucination.isFake(raw)) || raw.none { it.isLetterOrDigit() }) "" else raw
@@ -206,18 +216,24 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                 if (raw.isNotBlank()) Inflight.progress(ctx, batchKey)
                 if (audio.isNotEmpty()) Recent.save(ctx, group.first().startMs, audio)
                 // Seconda passata con Whisper in carica: si tiene l'audio del blocco finché non è rifinito.
-                val usedWhisper = engine == Engine.WHISPER || (asr as? AutoAsr)?.lastWasWhisper == true
+                val usedWhisper = onMac || engine == Engine.WHISPER || (asr as? AutoAsr)?.lastWasWhisper == true
                 if (audio.isNotEmpty() && text.isNotBlank() && !usedWhisper && !isTv) {
                     try { Refine.save(ctx, group.first(), audio) } catch (_: Throwable) {}
                 }
                 group.forEach { g -> g.audioPath?.let { File(it).delete() } }
                 done += group.size
-                prefs.transcribeStatus = "Trascrivo con ${engine.label}… ${db.pendingCount()} pezzi rimasti"
+                prefs.transcribeStatus = "Trascrivo con $label… ${db.pendingCount()} pezzi rimasti"
                 if (manual && prefs.forceTranscribe) runCatching { setForeground(Force.foreground(ctx, prefs.transcribeStatus)) }
                 setProgressAsync(workDataOf("done" to done))
                 if (System.currentTimeMillis() > deadline) return Outcome.MORE
             }
         } catch (e: Exception) {
+            if (onMac && e is java.io.IOException) {
+                // Il Mac non risponde più (spento, fuori casa): si torna al telefono, in carica.
+                Mac.lost(ctx)
+                prefs.transcribeStatus = "Il Mac non risponde più: continuo sul telefono quando è in carica"
+                return Outcome.PAUSED
+            }
             Log.e("TranscribeWorker", "errore", e)
             prefs.transcribeStatus = "Errore di trascrizione (${engine.label}): ${e.message}"
             return Outcome.PAUSED
@@ -296,7 +312,7 @@ class TranscribeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             val prefs = Prefs(ctx)
             val forced = manual || prefs.forceTranscribe
             val constraints = Constraints.Builder()
-                .setRequiresCharging(prefs.onlyWhileCharging && !forced)
+                .setRequiresCharging(prefs.onlyWhileCharging && !forced && !Mac.recent(ctx))
                 .build()
             val req = OneTimeWorkRequestBuilder<TranscribeWorker>()
                 .setConstraints(constraints)
