@@ -21,6 +21,8 @@ class LifelogApp : Application() {
         }
         // Seconda passata con Whisper: modello scaricato da solo, lavoro in coda per la prossima carica.
         runCatching { Refine.ensureWhisper(this); Refine.schedule(this) }
+        // Trascrizione sul Mac quando è acceso sulla stessa rete (si attiva solo se c'è mac.json in lifelog-dati).
+        runCatching { Mac.schedule(this) }
         // Invii notturni a Claude: sveglie da riarmare a ogni avvio (riavvio e aggiornamento le cancellano).
         runCatching { it.iaco.lifelog.data.Assistant.schedule(this) }
     }

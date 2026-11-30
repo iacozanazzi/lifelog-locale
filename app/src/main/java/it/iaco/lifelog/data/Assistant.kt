@@ -244,6 +244,7 @@ object Assistant {
             .put("batteria", b.percent)
             .put("temperatura", b.tempC.toDouble())
             .put("forzata", p.forceTranscribe)
+            .put("mac_visto", it.iaco.lifelog.Mac.lastSeen(ctx).let { ms -> if (ms > 0) Instant.ofEpochMilli(ms).atZone(zone).format(iso) else JSONObject.NULL })
     }
 
     // ------------------------------------------------------------- ricezione
@@ -269,6 +270,7 @@ object Assistant {
         runCatching { Memory.fetch(ctx, gh) } // indice e abitudini
         runCatching { People.fetch(ctx, gh) }
         runCatching { gh.read("miglioramenti.json")?.let { Miglioramenti.save(ctx, it) } }
+        runCatching { gh.read("mac.json")?.let { json -> it.iaco.lifelog.Mac.saveConfig(ctx, json) } } // trascrizione sul Mac
         val msg = if (an != null) "Analisi di ieri ricevuta alle ${clock()}" else "Controllato alle ${clock()}: l'analisi di stanotte non è ancora arrivata"
         ctx.fetchStatus = msg
         return msg
