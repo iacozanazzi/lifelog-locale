@@ -196,6 +196,7 @@ object Assistant {
         st.keys().forEach { id -> arr.put(JSONObject(st.getJSONObject(id).toString()).put("id", id)) }
         return JSONObject().put("aggiornato", now()).put("impegni", arr)
             .put("registrazione", runCatching { recordingJson(ctx) }.getOrDefault(JSONObject()))
+            .put("trascrizione", runCatching { transcriptionJson(ctx) }.getOrDefault(JSONObject()))
             .put("abitudini", runCatching { Memory.marksJson(ctx) }.getOrDefault(JSONArray()))
             .also { Briefing.addState(ctx, it) }
             .also { o -> runCatching { People.stateFields(ctx, o) } }
@@ -223,6 +224,26 @@ object Assistant {
             .put("fermata_il", at(if (!p.recordingWanted) p.stoppedAt else 0L))
             .put("pausa_fino", at(pauseUntil))
             .put("versione_app", version ?: JSONObject.NULL)
+    }
+
+    /**
+     * Coda di trascrizione adesso: se resta indietro, Claude vede da qui perché
+     * (in attesa della carica, batteria calda, ferma da ore, pezzi saltati) senza chiedere a Iaco.
+     */
+    private fun transcriptionJson(ctx: Context): JSONObject {
+        val p = it.iaco.lifelog.Prefs(ctx)
+        val b = it.iaco.lifelog.Throttle.battery(ctx)
+        val last = p.lastTranscribedAt
+        return JSONObject()
+            .put("stato", p.transcribeStatus.ifBlank { JSONObject.NULL })
+            .put("da_trascrivere", it.iaco.lifelog.Db.get(ctx).pendingCount())
+            .put("da_rifinire", runCatching { it.iaco.lifelog.Refine.queue(ctx).size }.getOrDefault(0))
+            .put("ultimo_pezzo_trascritto", if (last > 0) Instant.ofEpochMilli(last).atZone(zone).format(iso) else JSONObject.NULL)
+            .put("pezzi_saltati", it.iaco.lifelog.Inflight.skippedTotal(ctx))
+            .put("in_carica", b.plugged)
+            .put("batteria", b.percent)
+            .put("temperatura", b.tempC.toDouble())
+            .put("forzata", p.forceTranscribe)
     }
 
     // ------------------------------------------------------------- ricezione
