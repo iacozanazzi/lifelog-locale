@@ -105,6 +105,10 @@ def main():
             if w.poll() is not None:
                 sys.exit("whisper-server si è fermato")
             time.sleep(1)
+    # Con il Mac attaccato alla corrente niente stop automatico, così il telefono lo trova (-s vale solo in carica;
+    # a batteria il Mac va in stop come sempre). Finisce da solo quando si ferma questo programma.
+    sveglio = subprocess.Popen(["/usr/bin/caffeinate", "-s", "-w", str(os.getpid())],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     bonjour = subprocess.Popen(["/usr/bin/dns-sd", "-R", "Lifelog", "_lifelog._tcp", "local", str(PORTA)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -115,7 +119,7 @@ def main():
     try:
         srv.serve_forever()
     finally:
-        bonjour.terminate(); w.terminate()
+        bonjour.terminate(); w.terminate(); sveglio.terminate()
 
 
 if __name__ == "__main__":
