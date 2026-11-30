@@ -60,6 +60,7 @@ import it.iaco.lifelog.RecorderService
 import it.iaco.lifelog.Segment
 import it.iaco.lifelog.Throttle
 import it.iaco.lifelog.TranscribeWorker
+import it.iaco.lifelog.Mac
 import it.iaco.lifelog.Refine
 import it.iaco.lifelog.Force
 import it.iaco.lifelog.Watchdog
@@ -111,6 +112,7 @@ fun App(resumeTick: Int) {
     LaunchedEffect(resumeTick) {
         tick++
         Assistant.fetchSoon(ctx) // controlla se è arrivata l'analisi di stanotte
+        runCatching { Mac.checkNow(ctx) } // il Mac è a portata? allora trascrive lui
     }
     LaunchedEffect(Unit) { Assistant.schedule(ctx) }
     BackHandler(enabled = route != Route.Main || tab != Tab.TODAY) {
