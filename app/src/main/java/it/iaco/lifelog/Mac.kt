@@ -46,7 +46,10 @@ object Mac {
         val o = JSONObject(json)
         val fp = normalize(o.optString("impronta"))
         if (fp.length != 64) return
-        sp(ctx).edit().putString("impronta", fp).putInt("porta", o.optInt("porta", 8765)).apply()
+        val nuova = sp(ctx).getString("impronta", null) != fp
+        sp(ctx).edit().putString("impronta", fp).putInt("porta", o.optInt("porta", 8765)).commit()
+        // Prima volta (o Mac nuovo): si cerca subito, senza aspettare il giro dei 15 minuti.
+        if (nuova) runCatching { checkNow(ctx) }
     }
 
     fun configured(ctx: Context) = sp(ctx).getString("impronta", null) != null
@@ -152,6 +155,13 @@ object Mac {
         }
     }
 
+    fun checkNow(ctx: Context) {
+        val req = androidx.work.OneTimeWorkRequestBuilder<MacWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+            .build()
+        WorkManager.getInstance(ctx).enqueueUniqueWork(MacWorker.NAME_NOW, ExistingWorkPolicy.REPLACE, req)
+    }
+
     fun schedule(ctx: Context) {
         val req = PeriodicWorkRequestBuilder<MacWorker>(15, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
@@ -190,5 +200,5 @@ class MacWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, p
         return Result.success()
     }
 
-    companion object { const val NAME = "mac" }
+    companion object { const val NAME = "mac"; const val NAME_NOW = "mac_now" }
 }
